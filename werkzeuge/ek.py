@@ -9,7 +9,8 @@
   python3 -I werkzeuge/ek.py mcp [QUARTAL]          MCP-Server (stdio) für KI-Assistenten
   python3 -I werkzeuge/ek.py frage WERKZEUG '{json}'  ein Werkzeug direkt aufrufen, z. B. frage ebm_gop '{"nr":"03000"}'
   python3 -I werkzeuge/ek.py fragenkatalog         Fragenkatalog gegen den Katalog prüfen
-  python3 -I werkzeuge/ek.py texte [QUARTAL]       Markdown je GOP und llms.txt nach ausgabe/site/
+  python3 -I werkzeuge/ek.py texte [QUARTAL]       Texte je GOP als .md, .txt, .html, sitemap.xml und llms.txt nach ausgabe/site/
+  python3 -I werkzeuge/ek.py indexnow [--probe]    veröffentlichte Adressen aus der sitemap.xml per IndexNow an Bing melden
   python3 -I werkzeuge/ek.py bmv                    BMV-Ä-PDF laden und Text ziehen (braucht pypdf)
   python3 -I werkzeuge/ek.py pdf build|gop|search|refs …   EBM aus dem Quartals-PDF (braucht pypdf)
 """
@@ -45,6 +46,8 @@ def main(argv):
         from ek import fragenkatalog; return fragenkatalog.main(rest)
     if cmd == "texte":
         from ek import texte; return texte.main(rest)
+    if cmd == "indexnow":
+        from ek import indexnow; return indexnow.main(rest)
     if cmd == "bmv":
         from ek import bmv; return bmv.main(rest)
     if cmd == "pdf":

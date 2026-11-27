@@ -1,0 +1,23 @@
+name: Bei Bing melden
+
+# Meldet alle Adressen der veröffentlichten sitemap.xml per IndexNow an Bing.
+# Nur von Hand starten, nachdem eine geänderte Fassung auf GitHub Pages steht (z. B. nach einem neuen Quartal).
+on:
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "Nur anzeigen, was gemeldet würde"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  melden:
+    if: github.ref == 'refs/heads/main' && vars.PAGES_FREIGEGEBEN == 'ja'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Adressen melden
+        run: python3 -I werkzeuge/ek.py indexnow ${{ inputs.probe && '--probe' || '' }}

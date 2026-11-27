@@ -178,6 +178,62 @@ class StatischeHilfen(unittest.TestCase):
         self.assertEqual(als_txt("[g](ebm-2026-4.md)", None), "[g](ebm-2026-4.md)")
 
 
+class HtmlSpiegel(unittest.TestCase):
+    def test_bausteine(self):
+        from ek.texte import md_html
+        h = md_html("# GOP 01226 — Zuschlag\n\nZeile **fett** `code` [a](x.md) & <b>\nzweite Zeile\n\n"
+                    "| A | B |\n|---|---|\n| 1 | [z](y.md) |\n\n- eins\n  „Fortsetzung“\n  - innen\n- zwei\n\n10. Relevant für die Fallzählung\n- a\n\n---\n*kursiv ganz*")
+        self.assertIn("<h1>GOP 01226 — Zuschlag</h1>", h)
+        self.assertIn('<p>Zeile <strong>fett</strong> <code>code</code> <a href="x.md">a</a> &amp; &lt;b&gt;<br>\nzweite Zeile</p>', h)
+        self.assertIn('<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td><a href="y.md">z</a></td></tr></tbody></table>', h.replace("\n", ""))
+        self.assertIn("<li>eins<br>\n„Fortsetzung“", h)
+        self.assertIn("<ul><li>innen", h)
+        self.assertEqual(h.count("<ul>"), h.count("</ul>"))
+        self.assertIn("<p>10. Relevant für die Fallzählung</p>", h)
+        self.assertEqual(md_html("Text\n8. Acht\n9. Neun").count("<p>"), 3)  # EBM-Nummer bleibt Text, keine Neuzählung
+        self.assertIn("<hr>", h)
+        self.assertIn("<em>kursiv ganz</em>", h)
+
+    def test_seite_und_sitemap(self):
+        from ek.texte import als_html, sitemap
+        b = "https://beispiel.github.io/ebm-katalog/"
+        s = als_html(f"# GOP 03000 — Versichertenpauschale\n\n[x]({b}texte/abschnitt/III-3.1.md) [g]({b}texte/ebm-2026-4.md)", "texte/gop/03000.md", b, "2026-4")
+        self.assertTrue(s.startswith("<!doctype html>"))
+        self.assertIn("<title>GOP 03000 — Versichertenpauschale · Offener EBM-Katalog</title>", s)
+        self.assertIn(f'<link rel="canonical" href="{b}texte/gop/03000.html">', s)
+        self.assertIn(f'<a href="{b}texte/abschnitt/III-3.1.html">x</a>', s)
+        self.assertIn(f'<a href="{b}texte/ebm-2026-4.md">g</a>', s)  # Gesamtdatei nur als .md
+        self.assertIn("KI-gebaut", s)
+        self.assertNotIn("<script", s)
+        lokal = als_html("# T\n\n[x](../inhalt.md)", "texte/gop/03000.md", None, "2026-4")
+        self.assertIn('<a href="../../index.html">', lokal)
+        self.assertIn('<a href="../inhalt.html">x</a>', lokal)
+        k = sitemap(b, ["texte/gop/03000.html"])
+        self.assertIn(f"<url><loc>{b}texte/gop/03000.html</loc></url>", k)
+        self.assertIn(f"<url><loc>{b}</loc></url>", k)
+
+    def test_defekte_links_html(self):
+        import tempfile, pathlib
+        from ek.texte import defekte_links
+        with tempfile.TemporaryDirectory() as d:
+            site = pathlib.Path(d)
+            (site / "texte").mkdir()
+            (site / "texte" / "a.html").write_text('<a href="a.html">gut</a> <a href="b.html">fehlt</a> <a href="https://ebm.kbv.de/">x</a>', encoding="utf-8")
+            self.assertEqual(defekte_links(site), ["texte/a.html -> b.html"])
+
+
+class IndexNow(unittest.TestCase):
+    def test_pakete_und_nutzlast(self):
+        from ek import indexnow
+        b = "https://beispiel.github.io/ebm-katalog/"
+        self.assertEqual(indexnow.adressen(f"<url><loc>{b}</loc></url><url><loc>{b}texte/a.html</loc></url>"), [b, f"{b}texte/a.html"])
+        self.assertEqual([len(p) for p in indexnow.pakete(list(range(25001)))], [10000, 10000, 5001])
+        n = indexnow.nutzlast(b, [b])
+        self.assertEqual(n["host"], "beispiel.github.io")
+        self.assertEqual(n["keyLocation"], f"{b}{indexnow.SCHLUESSEL}.txt")
+        self.assertRegex(indexnow.SCHLUESSEL, r"^[a-zA-Z0-9-]{8,128}$")
+
+
 class Listennummern(unittest.TestCase):
     def test_ol_nummeriert_ul_spiegelstrich(self):
         self.assertEqual(katalog.klartext("<ol><li><p>Eins:</p><ul><li><p>a</p></li></ul></li><li><p>Zwei</p></li></ol>"), "1. Eins:\n- a\n2. Zwei")

@@ -4,8 +4,12 @@ Ziel: Was der MCP-Server zur Laufzeit errechnet (Bedingungen aus Präambeln, Zei
 Abschnittsausschlüsse, Ausschlüsse in Gegenrichtung, Rückverweise), steht hier vorberechnet in verlinkten Dateien.
 Eine KI, die nur Links abrufen kann, folgt den Links statt Werkzeuge aufzurufen.
 
+Jede Seite entsteht als .md, als .txt und als .html (statisch, ohne JavaScript, für Suchmaschinen).
+
 Schreibt nach ausgabe/site/:
   llms.txt                     Einstieg: Wegweiser, Antwortregeln ohne Werkzeuge, Verweise
+  sitemap.xml                  alle HTML-Seiten mit absoluter Adresse (nur mit Basisadresse, für Bing/IndexNow)
+  <Schlüssel>.txt              Schlüsseldatei für IndexNow (siehe indexnow.py)
   texte/inhalt.md              Gliederung des EBM mit Links auf alle Abschnitte
   texte/register.md            Register der Kapitel; texte/register/<KK>.md: alle GOP eines Kapitels mit Titel und Punkten
   texte/gop/<Nr>.md            je GOP alle Angaben, Bedingungen aus Präambeln, Ausschlüsse beider Richtungen
@@ -17,6 +21,7 @@ Schreibt nach ausgabe/site/:
   texte/stichworte.md          Alltagsbegriffe, Begriffsbestimmungen, Themen außerhalb des Katalogs
   texte/ebm-<Q>.md             alles in einer Datei (GOP, Abschnitte, Präambeln, BMV-Ä-Pauschalen)
 """
+import html
 import os
 import posixpath
 import re
@@ -510,16 +515,120 @@ def absolut(text, datei, basis):
     return LINK.sub(ersetze, text)
 
 
-def als_txt(text, basis):
-    """Gleiche Seite als .txt: Links auf .md-Seiten des Katalogs zeigen auf die .txt-Fassung."""
+def als_txt(text, basis, endung=".txt"):
+    """Gleiche Seite als .txt (oder .html): Links auf .md-Seiten des Katalogs zeigen auf die gleiche Fassung."""
     def ersetze(m):
         ziel = m.group(1)
         if ziel.startswith(("http:", "https:")) and not (basis and ziel.startswith(basis)):
             return m.group(0)
         if posixpath.basename(ziel).startswith("ebm-"):
             return m.group(0)  # Gesamtdatei gibt es nur als .md
-        return "](" + re.sub(r"\.md(?=$|#)", ".txt", ziel) + ")"
+        return "](" + re.sub(r"\.md(?=$|#)", endung, ziel) + ")"
     return LINK.sub(ersetze, text)
+
+
+# HTML-Spiegel: statische Seiten ohne JavaScript, damit Suchmaschinen (Bing, und damit Copilot) die Texte erfassen.
+# Umgesetzt wird nur, was die Texte verwenden: Überschriften, Absätze, Listen mit Einrückung, Tabellen, Trennlinie,
+# Links, Fett, Code, ganz kursive Zeilen. Nummerierte Punkte bleiben Absätze mit ihrer EBM-Nummer im Text.
+_STIL = ("body{margin:0;background:#fff;color:#162027;font:16px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif;overflow-wrap:anywhere}"
+         "header,main,footer{max-width:60rem;margin:0 auto;padding:0 16px}header{padding-top:12px;font-size:14px}"
+         "footer{border-top:1px solid #d5dde2;margin-top:2rem;padding-bottom:2rem;font-size:14px;color:#4a5a66}"
+         "a{color:#0b5c8a}h1{font-size:1.6rem;line-height:1.25}h2{font-size:1.25rem;margin-top:1.8rem}"
+         "table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid #d5dde2;padding:4px 8px;text-align:left;vertical-align:top}"
+         "code{font-family:ui-monospace,monospace;font-size:.92em}li{margin:.15rem 0}"
+         "@media (prefers-color-scheme:dark){body{background:#12181c;color:#e3e9ed}a{color:#7cc4ef}th,td,footer{border-color:#33414a}footer{color:#a7b4bd}}")
+_ITALISCH = re.compile(r"^\*(?!\*)(.+?)\*\s*$")
+
+
+def _inline(s):
+    s = html.escape(s, quote=False)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\[([^\]]*)\]\(([^)\s]+)\)", lambda m: f'<a href="{m.group(2).replace(chr(34), "%22")}">{m.group(1)}</a>', s)
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+
+
+def md_html(text):
+    """Markdown der Katalogtexte -> HTML-Körper (nur Standardbibliothek, nur die verwendeten Elemente)."""
+    out, absatz, ebenen = [], [], []
+    def absatz_schliessen():
+        if absatz:
+            out.append("<p>" + "<br>\n".join(absatz) + "</p>"); absatz.clear()
+    def listen_schliessen():
+        while ebenen:
+            out.append("</li></ul>"); ebenen.pop()
+    zeilen = text.split("\n")
+    i = 0
+    while i < len(zeilen):
+        z = zeilen[i].rstrip()
+        if not z.strip():
+            absatz_schliessen(); listen_schliessen(); i += 1; continue
+        if m := re.match(r"(#{1,6}) (.*)", z):
+            absatz_schliessen(); listen_schliessen()
+            n = len(m.group(1)); out.append(f"<h{n}>{_inline(m.group(2))}</h{n}>"); i += 1; continue
+        if z == "---":
+            absatz_schliessen(); listen_schliessen(); out.append("<hr>"); i += 1; continue
+        if z.startswith("|"):
+            absatz_schliessen(); listen_schliessen()
+            block = []
+            while i < len(zeilen) and zeilen[i].startswith("|"):
+                block.append(zeilen[i].rstrip()); i += 1
+            zellen = lambda r: [c.strip() for c in r.strip().strip("|").split("|")]
+            kopf = len(block) > 1 and re.fullmatch(r"\|[-:| ]+\|", block[1])
+            out.append("<table>")
+            if kopf:
+                out.append("<thead><tr>" + "".join(f"<th>{_inline(c)}</th>" for c in zellen(block[0])) + "</tr></thead>")
+                block = block[2:]
+            out.append("<tbody>" + "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in zellen(r)) + "</tr>" for r in block) + "</tbody></table>")
+            continue
+        if m := re.match(r"( *)[-*] (.*)", z):
+            absatz_schliessen()
+            tiefe = len(m.group(1)) // 2
+            while ebenen and ebenen[-1] > tiefe:
+                out.append("</li></ul>"); ebenen.pop()
+            if ebenen and ebenen[-1] == tiefe:
+                out.append("</li><li>" + _inline(m.group(2)))
+            else:
+                out.append("<ul><li>" + _inline(m.group(2))); ebenen.append(tiefe)
+            i += 1; continue
+        if ebenen and z.startswith(" "):
+            out[-1] += "<br>\n" + _inline(z.strip()); i += 1; continue  # Fortsetzung des Listenpunkts
+        listen_schliessen()
+        if re.match(r"\d+\. ", z):
+            absatz_schliessen()  # jeder nummerierte EBM-Punkt beginnt einen eigenen Absatz
+        m = _ITALISCH.match(z.strip())
+        absatz.append(f"<em>{_inline(m.group(1))}</em>" if m else _inline(z.strip()))
+        i += 1
+    absatz_schliessen(); listen_schliessen()
+    return "\n".join(out)
+
+
+def als_html(text, pfad, basis, quartal):
+    """Ganze HTML-Seite zu einem Text (Pfad relativ zur Wurzel der Seite, Links bereits absolut oder relativ)."""
+    erste = next((z[2:].strip() for z in text.split("\n") if z.startswith("# ")), posixpath.basename(pfad))
+    titel = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", erste).replace("**", "")
+    q = quartal.replace("-", "/Q")
+    wurzel = basis or "../" * pfad.count("/")
+    selbst = f"{basis}{pfad[:-3]}.html" if basis else None
+    beschreibung = f"{titel} — Offener EBM-Katalog, Quartal {q}: Wortlaut, Bedingungen aus Präambeln, Ausschlüsse, Fundstellen. KI-gebaut, nicht amtlich."
+    e = lambda s: html.escape(s, quote=True)
+    kopf = ['<!doctype html>', '<html lang="de">', '<head>', '<meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            f'<title>{e(titel)} · Offener EBM-Katalog</title>', f'<meta name="description" content="{e(beschreibung)}">']
+    if selbst:
+        kopf.append(f'<link rel="canonical" href="{e(selbst)}">')
+    kopf += [f'<link rel="alternate" type="text/markdown" href="{e(posixpath.basename(pfad))}">', f"<style>{_STIL}</style>", "</head>", "<body>",
+             f'<header><a href="{e(wurzel)}index.html">Offener EBM-Katalog</a> · <a href="{e(wurzel)}texte/inhalt.html">Gliederung</a> · '
+             f'<a href="{e(wurzel)}texte/titel.html">Titelliste</a> · <a href="{e(wurzel)}texte/stichworte.html">Stichworte</a> · '
+             f'<a href="{e(posixpath.basename(pfad))}">Markdown</a></header>', "<main>"]
+    fuss = ["</main>", f"<footer><p>{e(HINWEIS)}</p></footer>", "</body>", "</html>", ""]
+    return "\n".join(kopf) + "\n" + md_html(als_txt(text, basis, ".html")) + "\n" + "\n".join(fuss)
+
+
+def sitemap(basis, pfade):
+    """sitemap.xml mit allen HTML-Seiten (absolute Adressen, daher nur mit bekannter Basisadresse)."""
+    z = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', f"<url><loc>{html.escape(basis)}</loc></url>"]
+    z += [f"<url><loc>{html.escape(basis + p)}</loc></url>" for p in sorted(pfade)]
+    return "\n".join(z + ["</urlset>", ""])
 
 
 def llms_txt(k, vertrag, basis):
@@ -529,8 +638,8 @@ def llms_txt(k, vertrag, basis):
          f"> Maschinenlesbarer Spiegel der EBM-Online-Ansicht (Quartal {q}) mit Arztgruppenfilter, Anhang 2 (OPS), den Pauschalen des BMV-Ä außerhalb des EBM "
          f"und dem Wortlaut des BMV-Ä und seiner Anlagen. {HINWEIS}", "",
          "## Wegweiser", "",
-         "Alle Texte sind Markdown und untereinander verlinkt. Jede Seite gibt es zusätzlich als `.txt` mit gleichem Inhalt "
-         f"(für Browser, die `.md` nicht anzeigen), z. B. [{u('texte/gop/03000.txt')}]({u('texte/gop/03000.txt')}). Für eine Antwort den Links folgen:", "",
+         "Alle Texte sind Markdown und untereinander verlinkt. Jede Seite gibt es zusätzlich als `.txt` und als `.html` (ohne JavaScript) mit gleichem Inhalt "
+         f"(für Browser, die `.md` nicht anzeigen, und für Suchmaschinen), z. B. [{u('texte/gop/03000.txt')}]({u('texte/gop/03000.txt')}). Für eine Antwort den Links folgen:", "",
          f"1. Nummer bekannt: `texte/gop/<Nummer>.md`, z. B. [{u('texte/gop/03000.md')}]({u('texte/gop/03000.md')}). Oben steht **„Auf einen Blick“**: Altersgrenzen "
          "mit Umrechnung in Jahre, Häufigkeit, Bedingungen aus Präambeln, Zahl der Ausschlüsse, Zuschläge. Darunter Wortlaut, **Regeln außerhalb dieser GOP**, "
          "Ausschlüsse in beiden Richtungen, Zeiten aus Anhang 3, Rückverweise.",
@@ -575,11 +684,13 @@ def llms_txt(k, vertrag, basis):
 def defekte_links(site, basis=None):
     """Interne Links in texte/ und llms.txt (relativ oder absolut unter basis), deren Ziel fehlt (Gesamtdatei ausgenommen)."""
     out = []
-    dateien = [f for f in (site / "texte").rglob("*") if f.suffix in (".md", ".txt") and not f.name.startswith("ebm-")] + [site / "llms.txt"]
+    dateien = [f for f in (site / "texte").rglob("*") if f.suffix in (".md", ".txt", ".html") and not f.name.startswith("ebm-")] + [site / "llms.txt"]
     for f in dateien:
         if not f.exists():
             continue
-        for ziel in re.findall(r"\]\(([^)#\s]+)", f.read_text(encoding="utf-8")):
+        muster = r'href="([^"#]+)"' if f.suffix == ".html" else r"\]\(([^)#\s]+)"
+        for ziel in re.findall(muster, f.read_text(encoding="utf-8")):
+            ziel = html.unescape(ziel) if f.suffix == ".html" else ziel
             if basis and ziel.startswith(basis):
                 if not (site / ziel[len(basis):]).exists():
                     out.append(f"{f.relative_to(site)} -> {ziel}")
@@ -624,13 +735,21 @@ def main(argv=None):
         text = absolut(text, pfad, basis)
         ziel.write_text(text, encoding="utf-8")
         ziel.with_suffix(".txt").write_text(als_txt(text, basis), encoding="utf-8")
+        ziel.with_suffix(".html").write_text(als_html(text, pfad, basis, k.quartal), encoding="utf-8")
     (site / "texte" / f"ebm-{k.quartal}.md").write_text("\n\n".join(alle), encoding="utf-8")
     (site / "llms.txt").write_text(llms_txt(k, vertrag, basis), encoding="utf-8")
+    from .indexnow import SCHLUESSEL
+    (site / f"{SCHLUESSEL}.txt").write_text(SCHLUESSEL, encoding="utf-8")  # Schlüsseldatei für IndexNow (öffentlich vorgesehen)
+    karte = site / "sitemap.xml"
+    if basis:
+        karte.write_text(sitemap(basis, [p[:-3] + ".html" for p in seiten]), encoding="utf-8")
+    elif karte.exists():
+        karte.unlink()  # ohne Basisadresse keine gültigen absoluten Adressen
     kaputt = defekte_links(site, basis)
     if kaputt:
         print(f"{len(kaputt)} defekte Links, z. B.:\n  " + "\n  ".join(kaputt[:10]))
         return 1
-    print(f"{len(t.gops)} GOP-, {len(t.slugs)} Abschnittstexte, Register, Gliederung, OPS, Stichworte, llms.txt, je Seite .md und .txt -> {site}"
-          + (f", absolute Links auf {basis}" if basis else ", relative Links")
+    print(f"{len(t.gops)} GOP-, {len(t.slugs)} Abschnittstexte, Register, Gliederung, OPS, Stichworte, llms.txt, je Seite .md, .txt und .html -> {site}"
+          + (f", absolute Links auf {basis}, sitemap.xml mit {len(seiten) + 1} Adressen" if basis else ", relative Links, keine sitemap.xml (Basisadresse fehlt)")
           + ("" if vertrag else " (ohne Vertragstext)"))
     return 0
