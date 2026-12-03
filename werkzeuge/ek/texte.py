@@ -624,6 +624,13 @@ def als_html(text, pfad, basis, quartal):
     return "\n".join(kopf) + "\n" + md_html(als_txt(text, basis, ".html")) + "\n" + "\n".join(fuss)
 
 
+def startseite_kanonisch(seite, basis):
+    """Kanonische Adresse in den Kopf der Startseite, direkt nach <title>; ohne Basisadresse unverändert."""
+    if not basis or 'rel="canonical"' in seite:
+        return seite
+    return seite.replace("</title>\n", f'</title>\n<link rel="canonical" href="{html.escape(basis)}">\n', 1)
+
+
 def sitemap(basis, pfade):
     """sitemap.xml mit allen HTML-Seiten (absolute Adressen, daher nur mit bekannter Basisadresse)."""
     z = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', f"<url><loc>{html.escape(basis)}</loc></url>"]
@@ -740,6 +747,9 @@ def main(argv=None):
     (site / "llms.txt").write_text(llms_txt(k, vertrag, basis), encoding="utf-8")
     from .indexnow import SCHLUESSEL
     (site / f"{SCHLUESSEL}.txt").write_text(SCHLUESSEL, encoding="utf-8")  # Schlüsseldatei für IndexNow (öffentlich vorgesehen)
+    start = site / "index.html"
+    if start.exists():
+        start.write_text(startseite_kanonisch(start.read_text(encoding="utf-8"), basis), encoding="utf-8")
     karte = site / "sitemap.xml"
     if basis:
         karte.write_text(sitemap(basis, [p[:-3] + ".html" for p in seiten]), encoding="utf-8")

@@ -160,6 +160,15 @@ class VertragstextGepackt(unittest.TestCase):
 
 
 class StatischeHilfen(unittest.TestCase):
+    def test_startseite_kanonisch(self):
+        from ek.texte import startseite_kanonisch
+        seite = "<head>\n<title>T</title>\n<style></style>"
+        b = "https://beispiel.github.io/ebm-katalog/"
+        mit = startseite_kanonisch(seite, b)
+        self.assertIn(f'<title>T</title>\n<link rel="canonical" href="{b}">\n<style>', mit)
+        self.assertEqual(startseite_kanonisch(mit, b), mit)
+        self.assertEqual(startseite_kanonisch(seite, None), seite)
+
     def test_altersgrenzen(self):
         from ek.texte import altersgrenzen
         self.assertEqual(altersgrenzen("ab Beginn des 19. bis zum vollendeten 66. Lebensjahr")[0][1], "Alter 18 bis 65 Jahre")
